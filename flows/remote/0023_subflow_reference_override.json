@@ -1,0 +1,61 @@
+{
+	"name": "0023_subflow_reference_override",
+	"description": "A reference override is resolved in the parent context at mint time, so a parent flowInput path (channelId=7) reaches the sub-flow even though its own standalone store has a null flow input.",
+	"inputs": [
+		{
+			"input": { "channelId": 7 },
+			"expected_result": 7
+		}
+	],
+	"flow": {
+		"flowId": "23",
+		"projectId": "1",
+		"startingNodeId": "1",
+		"nodeFunctions": [
+			{
+				"definitionSource": "action.example",
+				"databaseId": "1",
+				"runtimeFunctionId": "remote::apply",
+				"parameters": [
+					{
+						"databaseId": "100",
+						"runtimeParameterId": "handler",
+						"value": {
+							"subFlow": {
+								"signature": "(value: NUMBER): NUMBER",
+								"parameters": [
+									{
+										"identifier": "value",
+										"value": {
+											"referenceValue": {
+												"paths": [
+													{ "path": "channelId" }
+												],
+												"flowInput": {}
+											}
+										}
+									}
+								],
+								"function": {
+									"functionIdentifier": "remote::identity",
+									"definitionSource": "action.example"
+								}
+							}
+						}
+					},
+					{
+						"databaseId": "101",
+						"runtimeParameterId": "value",
+						"value": {
+							"literalValue": {
+								"value": {
+									"nullValue": "NULL_VALUE"
+								}
+							}
+						}
+					}
+				]
+			}
+		]
+	}
+}

@@ -86,6 +86,11 @@ pub struct CompiledTemplateReference {
 pub enum CompiledThunk {
     Node {
         node_id: i64,
+        /// Configured overrides (`SubFlow.parameters`), compiled like a
+        /// function's `settings`. Empty for a plain node-range consumer; for a
+        /// tool, resolved in the parent context at mint time and applied by
+        /// seeding the sub-flow's input slots (`execute_sub_flow`).
+        settings: Vec<SubFlowSetting>,
         /// Declared shape of the sub-flow's input/output, carried from
         /// `shared::SubFlow` so a remote action call that mints this
         /// reference into a wire-format `ActionNodeSubFlowValue` can attach

@@ -419,7 +419,20 @@ impl ExecutionEngine {
             },
             with_trace,
         );
-        for (input_index, value) in parameters.into_iter().enumerate() {
+        // Seed the positional input slots, with any override winning over the
+        // action-supplied value for its slot (even a null). `resolved_overrides`
+        // is empty for a function target, so that case is plain caller seeding
+        // (its overrides are applied later in `build_function_thunk_args`).
+        let slot_count = pending.resolved_overrides.len().max(parameters.len());
+        for input_index in 0..slot_count {
+            let value = match pending.resolved_overrides.get(input_index) {
+                Some(Some(override_value)) => override_value.clone(),
+                // No override: use the action value, or skip if it gave none.
+                _ => match parameters.get(input_index) {
+                    Some(value) => value.clone(),
+                    None => continue,
+                },
+            };
             value_store.insert_input_type(
                 tucana::shared::InputType {
                     node_id: pending.caller_node_id,

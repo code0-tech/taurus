@@ -42,6 +42,10 @@ pub async fn run() {
     let mut health_task = spawn_health_task(&config);
     let (runtime_status_service, runtime_execution_service, mut runtime_status_heartbeat_task) =
         setup_dynamic_services_if_needed(&config).await;
+    let engine = match runtime_execution_service.as_ref() {
+        Some(service) => engine.with_file_service(Arc::new(service.file_service())),
+        None => engine,
+    };
     let (runtime_usage, runtime_usage_task) = spawn_runtime_usage_if_needed(&config, &client);
 
     let nats_remote = NATSRemoteRuntime::with_execution_result_timeout(

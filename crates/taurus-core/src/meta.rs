@@ -8,6 +8,7 @@
 use tucana::shared::{DefinitionDataTypeRule, Translation};
 
 pub struct ParameterMeta {
+    pub optional: bool,
     pub runtime_name: &'static str,
     pub name: Vec<Translation>,
     pub description: Vec<Translation>,

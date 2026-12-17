@@ -19,6 +19,8 @@ This document is the canonical catalog for runtime error codes emitted by Taurus
 | --- | --- | --- | --- | --- |
 | `T-STD-00001` | Standard Functions | A standard runtime function failed due to invalid input shape/type, unsupported value semantics, or function-specific runtime constraints. | Wrong argument type, invalid value conversion, out-of-range operation, malformed function input. | `runtime/functions/*` |
 | `T-STD-00002` | Standard Functions | Object key was not present. | Referenced field/key does not exist in the object. | `runtime/functions/object.rs` |
+| `T-STD-00003` | Standard Functions | A file or folder input is invalid. | Fractional ID, invalid name or unknown conflict strategy. | `runtime/functions/file/storage.rs` |
+| `T-STD-00004` | Standard Functions | The execution has no project storage context. | Missing project, execution ID or file service. | `runtime/functions/file/storage.rs` |
 | `T-CORE-000001` | Engine | Requested node id does not exist in the compiled flow plan. | Thunk/reference points to a node id not present in `CompiledFlow`. | `runtime/engine/executor.rs` |
 | `T-CORE-000002` | Engine | Handler registry has no implementation for the node's runtime function id. | Function id was not registered in `FunctionStore`. | `runtime/engine/executor.rs` |
 | `T-CORE-000003` | Engine | Flow requires remote execution but no remote runtime adapter was configured. | Node execution target is remote while `RemoteRuntime` is `None`. | `runtime/engine/executor.rs` |
@@ -43,6 +45,7 @@ This document is the canonical catalog for runtime error codes emitted by Taurus
 | `T-CORE-000399` | App Error Mapping | Internal application failure mapped into runtime error format. | Catch-all non-domain internal failure surfaced as `Error::Internal`. | `types/errors/error.rs` |
 | `T-CORE-999999` | Runtime Error Fallback | Default fallback runtime error code when no explicit mapping is provided. | `RuntimeError::default()` used as defensive fallback. | `types/errors/runtime_error.rs` |
 | `T-TAURUS-000001` | Taurus App | Execution request payload could not be decoded as an execution flow. | Malformed or schema-incompatible payload published to the execution NATS subject. | `taurus/src/app/worker.rs` |
+| `T-TAURUS-000004` | Taurus App | A project file operation failed. | HTTP transfer, size limit, invalid content or service failure. Aquila rejections keep their original code and category. | `client/files.rs` |
 | `T-PROV-000001` | Provider Remote Runtime | Remote request to NATS did not yield a valid response message. | NATS request failed or timed out while waiting for remote runtime answer. | `taurus-provider/providers/remote/nats_remote_runtime.rs` |
 | `T-PROV-000002` | Provider Remote Runtime | Remote runtime response could not be decoded into expected protobuf structure. | Received payload is malformed, truncated, or schema-incompatible for `ExecutionResult`. | `taurus-provider/providers/remote/nats_remote_runtime.rs` |
 | `T-PROV-000003` | Provider Remote Runtime | Remote runtime response decoded, but contained no concrete result field. | `ExecutionResult` exists but `result` is `None` (protocol contract violation). | `taurus-provider/providers/remote/nats_remote_runtime.rs` |

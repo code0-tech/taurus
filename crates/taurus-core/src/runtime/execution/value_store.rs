@@ -27,6 +27,7 @@ pub enum ValueStoreResult {
 
 #[derive(Default)]
 pub struct ValueStore {
+    pub(crate) files: Option<crate::runtime::files::ProjectFiles>,
     // Arc-wrapped so `insert_node_result` records the same result into both
     // maps via a cheap refcount bump instead of a deep clone (each node
     // result carries its own parameter_results and value trees).
@@ -44,6 +45,7 @@ pub struct ValueStore {
 impl ValueStore {
     pub fn new(flow_input: Value, trace_enabled: bool) -> Self {
         Self {
+            files: None,
             latest_results: HashMap::new(),
             result_history: Vec::new(),
             input_types: HashMap::new(),

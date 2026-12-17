@@ -31,7 +31,7 @@ pub const SAMPLED_METADATA_KEY: &str = "code0-sampled";
 // client behind a lock.
 #[derive(Clone)]
 pub struct TaurusRuntimeExecutionService {
-    client: ExecutionServiceClient<Channel>,
+    channel: Channel,
     aquila_token: String,
 }
 
@@ -44,12 +44,16 @@ impl TaurusRuntimeExecutionService {
     ) -> Self {
         let channel =
             create_channel_with_retry("Aquila", aquila_url, connect_timeout, request_timeout).await;
-        let client = ExecutionServiceClient::new(channel);
-
         TaurusRuntimeExecutionService {
-            client,
+            channel,
             aquila_token,
         }
+    }
+
+    /// Reuse the multiplexed runtime connection and its timeouts. File calls
+    /// authenticate independently of result sampling and action logon.
+    pub fn file_service(&self) -> super::files::AquilaFiles {
+        super::files::AquilaFiles::new(self.channel.clone(), self.aquila_token.clone())
     }
 
     pub async fn update_runtime_execution(
@@ -81,7 +85,10 @@ impl TaurusRuntimeExecutionService {
             },
         );
 
-        match self.client.update(request).await {
+        match ExecutionServiceClient::new(self.channel.clone())
+            .update(request)
+            .await
+        {
             Ok(response) => {
                 log::info!(
                     "Transmitted Execution Result (success: {})",

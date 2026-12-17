@@ -119,6 +119,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 
 fn parameter_tokens(args: &AttrArgs) -> syn::Result<TokenStream> {
     let runtime_name = args.required_string("runtime_name")?;
+    let optional = args.flag("optional");
     let name = translation_vec(&args.translations("name")?);
     let description = translation_vec(&args.translations("description")?);
     let documentation = translation_vec(&args.translations("documentation")?);
@@ -126,6 +127,7 @@ fn parameter_tokens(args: &AttrArgs) -> syn::Result<TokenStream> {
     Ok(quote! {
         crate::meta::ParameterMeta {
             runtime_name: #runtime_name,
+            optional: #optional,
             name: #name,
             description: #description,
             documentation: #documentation,

@@ -14,8 +14,8 @@ use crate::meta::{
     ModuleMeta, ModuleRegistration, RuntimeFunctionMeta,
 };
 use tucana::shared::{
-    DefinitionDataType, FlowType, FunctionDefinition, Module, ParameterDefinition,
-    RuntimeFlowType, RuntimeFunctionDefinition, RuntimeParameterDefinition,
+    DefinitionDataType, FlowType, FunctionDefinition, Module, ParameterDefinition, RuntimeFlowType,
+    RuntimeFunctionDefinition, RuntimeParameterDefinition,
 };
 
 /// Builds every registered module, complete with its function, data-type and
@@ -29,7 +29,8 @@ use tucana::shared::{
 /// runtime condition to recover from. This does not apply to modules that
 /// were themselves excluded for being `dev_only`.
 pub fn build_modules() -> Vec<Module> {
-    let is_dev = env_with_default("ENVIRONMENT", Environment::Development) == Environment::Development;
+    let is_dev =
+        env_with_default("ENVIRONMENT", Environment::Development) == Environment::Development;
 
     let mut excluded: HashSet<&'static str> = HashSet::new();
     let mut modules: Vec<Module> = inventory::iter::<ModuleRegistration>()
@@ -123,7 +124,7 @@ fn runtime_function_definition(
             .map(|p| RuntimeParameterDefinition {
                 runtime_name: p.runtime_name.to_string(),
                 default_value: None,
-                optional: None,
+                optional: p.optional.then_some(true),
                 hidden: None,
                 name: p.name.clone(),
                 description: p.description.clone(),
@@ -159,7 +160,7 @@ fn function_definition(meta: &RuntimeFunctionMeta, version: String) -> FunctionD
             .map(|p| ParameterDefinition {
                 runtime_name: p.runtime_name.to_string(),
                 default_value: None,
-                optional: None,
+                optional: p.optional.then_some(true),
                 hidden: None,
                 name: p.name.clone(),
                 description: p.description.clone(),

@@ -23,5 +23,8 @@ env_logger = { workspace = true }
 jsonwebtoken = { workspace = true }
 serde = { workspace = true }
 
-[dev-dependencies]
+async-trait = { workspace = true }
 serde_json = { workspace = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+percent-encoding = "2"
+chrono = { workspace = true }

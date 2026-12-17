@@ -22,6 +22,7 @@ use tucana::shared::{ExecutionFlow, NodeExecutionResult, NodeFunction, Value};
 use crate::handler::registry::FunctionStore;
 use crate::runtime::execution::trace::TraceRun;
 use crate::runtime::execution::value_store::ValueStore;
+use crate::runtime::files::{FileService, ProjectFiles};
 use crate::runtime::remote::RemoteRuntime;
 use crate::types::exit_reason::ExitReason;
 use crate::types::signal::Signal;
@@ -126,7 +127,10 @@ impl CompiledFlowCache {
         if weight_bytes > self.max_bytes {
             return;
         }
-        if let Some((_, evicted)) = self.entries.push(key, CachedCompiledFlow { plan, weight_bytes }) {
+        if let Some((_, evicted)) = self
+            .entries
+            .push(key, CachedCompiledFlow { plan, weight_bytes })
+        {
             self.total_bytes -= evicted.weight_bytes;
         }
         self.total_bytes += weight_bytes;
@@ -151,6 +155,7 @@ impl CompiledFlowCache {
 
 /// Runtime engine entrypoint used by runtime binaries and CLI tools.
 pub struct ExecutionEngine {
+    file_service: Option<Arc<dyn FileService>>,
     handlers: FunctionStore,
     /// Registry of sub-flow node ranges minted while a remote node call is
     /// outstanding -- shared with every `EngineExecutor` (to mint) and with
@@ -205,13 +210,21 @@ impl ExecutionEngine {
         let cache = if cache_max_bytes == 0 {
             None
         } else {
-            NonZeroUsize::new(cache_capacity).map(|cap| CompiledFlowCache::new(cap, cache_max_bytes))
+            NonZeroUsize::new(cache_capacity)
+                .map(|cap| CompiledFlowCache::new(cap, cache_max_bytes))
         };
         Self {
+            file_service: None,
             handlers: FunctionStore::default(),
             sub_flow_registry: SubFlowRegistry::new(),
             compiled_flow_cache: Mutex::new(cache),
         }
+    }
+
+    /// Attach shared transport only. Each run binds its own immutable file scope.
+    pub fn with_file_service(mut self, service: Arc<dyn FileService>) -> Self {
+        self.file_service = Some(service);
+        self
     }
 
     /// Execute an `ExecutionFlow` and return the final signal plus per-node execution results.
@@ -306,6 +319,8 @@ impl ExecutionEngine {
         with_trace: bool,
     ) -> EngineExecutionReport {
         let mut value_store = ValueStore::new(flow_input.unwrap_or_default(), with_trace);
+        value_store.files =
+            ProjectFiles::bind(self.file_service.as_ref(), project_id, execution_id);
 
         let (cache_key, cache_weight) =
             compiled_flow_cache_key_and_weight(project_id, start_node_id, &node_functions);
@@ -419,6 +434,12 @@ impl ExecutionEngine {
             },
             with_trace,
         );
+        // File outputs belong to the parent execution, including nested callbacks.
+        value_store.files = ProjectFiles::bind(
+            self.file_service.as_ref(),
+            pending.flow.project_id,
+            &pending.flow_execution_id,
+        );
         for (input_index, value) in parameters.into_iter().enumerate() {
             value_store.insert_input_type(
                 tucana::shared::InputType {
@@ -494,8 +515,10 @@ impl ExecutionEngine {
         // the owning flow's result; record a copy under the top-level flow
         // execution id for the top-level run to merge in when it finishes. The
         // action still receives the full report below as its reply.
-        self.sub_flow_registry
-            .record_sub_flow_results(&pending.flow_execution_id, report.node_execution_results.clone());
+        self.sub_flow_registry.record_sub_flow_results(
+            &pending.flow_execution_id,
+            report.node_execution_results.clone(),
+        );
         Some(report)
     }
 
@@ -786,6 +809,97 @@ mod tests {
             next_node_id,
             definition_source: Some("taurus".to_string()),
         }
+    }
+
+    #[derive(Default)]
+    struct StorageProbe(Mutex<Vec<(i64, String, crate::runtime::files::FileOperation)>>);
+
+    #[async_trait]
+    impl FileService for StorageProbe {
+        async fn execute(
+            &self,
+            scope: &crate::runtime::files::FileScope,
+            op: crate::runtime::files::FileOperation,
+        ) -> Result<serde_json::Value, crate::types::errors::runtime_error::RuntimeError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((scope.project_id, scope.execution_id.clone(), op));
+            Ok(serde_json::json!("/Exports/report.pdf"))
+        }
+    }
+
+    fn file_flow(project_id: i64) -> ExecutionFlow {
+        let value = tucana::shared::helper::value::from_json_value(
+            serde_json::json!({"id": 82, "project_id": 666, "execution_identifier":"forged"}),
+        );
+        ExecutionFlow {
+            flow_id: 7,
+            project_id,
+            starting_node_id: 1,
+            input_value: None,
+            node_functions: vec![node(
+                1,
+                "std::file::path",
+                vec![literal_param(1, "file", value)],
+                None,
+            )],
+        }
+    }
+
+    #[test]
+    fn built_in_file_nodes_bind_to_each_execution_even_when_compilation_is_cached() {
+        let service = Arc::new(StorageProbe::default());
+        let engine = ExecutionEngine::new().with_file_service(service.clone());
+        for (project, run) in [(1, "one"), (1, "two"), (2, "three")] {
+            let report = engine.execute_flow_report(run, file_flow(project), None, false);
+            assert_eq!(report.exit_reason, ExitReason::Success);
+            assert_eq!(report.node_execution_results.len(), 1);
+            let (id, execution, op) = service.0.lock().unwrap().pop().unwrap();
+            assert_eq!((id, execution.as_str()), (project, run));
+            assert_eq!(op, crate::runtime::files::FileOperation::Path(82));
+        }
+    }
+
+    #[test]
+    fn nested_file_output_belongs_to_the_top_level_run() {
+        let service = Arc::new(StorageProbe::default());
+        let engine = ExecutionEngine::new().with_file_service(service.clone());
+        let compiled = Arc::new(compile_flow(9, 1, file_flow(9).node_functions).unwrap());
+        let id = engine
+            .sub_flow_registry
+            .mint(
+                &compiled,
+                1,
+                "callback",
+                "parent",
+                engine.sub_flow_registry.activity_for("parent"),
+                10,
+                0,
+            )
+            .unwrap();
+        let report = block_on(engine.execute_sub_flow(&id, vec![], None, false)).unwrap();
+        assert_eq!(report.exit_reason, ExitReason::Success);
+        let (project, execution, _) = service.0.lock().unwrap().pop().unwrap();
+        assert_eq!((project, execution.as_str()), (9, "parent"));
+    }
+
+    #[test]
+    fn file_io_requires_storage_project_and_execution() {
+        let service = Arc::new(StorageProbe::default());
+        let engine = ExecutionEngine::new().with_file_service(service.clone());
+        for (engine, project, run) in [
+            (&engine, 0, "one"),
+            (&engine, 1, ""),
+            (&ExecutionEngine::new(), 1, "one"),
+        ] {
+            let report = engine.execute_flow_report(run, file_flow(project), None, false);
+            let Signal::Failure(error) = report.signal else {
+                panic!("expected storage unavailable")
+            };
+            assert_eq!(error.code, "T-STD-00004");
+        }
+        assert!(service.0.lock().unwrap().is_empty());
     }
 
     fn int_value(value: i64) -> Value {
@@ -1430,11 +1544,13 @@ mod tests {
             1,
         )]);
         let engine = ExecutionEngine {
+            file_service: None,
             handlers,
             sub_flow_registry: SubFlowRegistry::new(),
-            compiled_flow_cache: Mutex::new(NonZeroUsize::new(DEFAULT_COMPILED_FLOW_CACHE_CAPACITY).map(
-                |cap| CompiledFlowCache::new(cap, DEFAULT_COMPILED_FLOW_CACHE_MAX_BYTES),
-            )),
+            compiled_flow_cache: Mutex::new(
+                NonZeroUsize::new(DEFAULT_COMPILED_FLOW_CACHE_CAPACITY)
+                    .map(|cap| CompiledFlowCache::new(cap, DEFAULT_COMPILED_FLOW_CACHE_MAX_BYTES)),
+            ),
         };
 
         let add_node = node(
@@ -2404,11 +2520,13 @@ mod tests {
         let mut handlers = FunctionStore::new();
         handlers.populate(&[FunctionRegistration::eager("test::sleep", sleep_handler, 0)]);
         let engine = ExecutionEngine {
+            file_service: None,
             handlers,
             sub_flow_registry: SubFlowRegistry::new(),
-            compiled_flow_cache: Mutex::new(NonZeroUsize::new(DEFAULT_COMPILED_FLOW_CACHE_CAPACITY).map(
-                |cap| CompiledFlowCache::new(cap, DEFAULT_COMPILED_FLOW_CACHE_MAX_BYTES),
-            )),
+            compiled_flow_cache: Mutex::new(
+                NonZeroUsize::new(DEFAULT_COMPILED_FLOW_CACHE_CAPACITY)
+                    .map(|cap| CompiledFlowCache::new(cap, DEFAULT_COMPILED_FLOW_CACHE_MAX_BYTES)),
+            ),
         };
         let sleep_node = node(1, "test::sleep", vec![], None);
 
@@ -2624,8 +2742,7 @@ mod tests {
         let nodes = vec![add_node];
         let key = compiled_flow_cache_key(0, 1, &nodes);
 
-        let (signal, reason) =
-            engine.execute_graph("run-1", 1, nodes.clone(), None, None, false);
+        let (signal, reason) = engine.execute_graph("run-1", 1, nodes.clone(), None, None, false);
         assert_eq!(reason, ExitReason::Success);
         assert_eq!(expect_success(signal), int_value(3));
         let first = engine
@@ -2697,8 +2814,7 @@ mod tests {
             None,
         )];
 
-        let (signal, reason) =
-            engine.execute_graph("run-1", 1, nodes.clone(), None, None, false);
+        let (signal, reason) = engine.execute_graph("run-1", 1, nodes.clone(), None, None, false);
         assert_eq!(reason, ExitReason::Success);
         assert_eq!(expect_success(signal), int_value(3));
 
@@ -3244,7 +3360,9 @@ mod tests {
             .iter()
             .filter(|result| {
                 result.id
-                    == Some(node_execution_result::Id::SubflowIdentifier(minted_id.clone()))
+                    == Some(node_execution_result::Id::SubflowIdentifier(
+                        minted_id.clone(),
+                    ))
             })
             .count();
         assert_eq!(

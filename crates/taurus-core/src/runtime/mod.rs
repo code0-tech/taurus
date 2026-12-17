@@ -5,5 +5,6 @@
 
 pub mod engine;
 pub mod execution;
+pub mod files;
 pub mod functions;
 pub mod remote;

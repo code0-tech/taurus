@@ -1,0 +1,77 @@
+{
+	"name": "0024_node_range_override_applied",
+	"description": "A node-range (startingNodeId) sub-flow tool applies its configured overrides too: the override (7) is seeded into the sub-flow's input slot and wins over the value the action supplies (99), which node 2 reads back.",
+	"inputs": [
+		{
+			"input": null,
+			"expected_result": 7
+		}
+	],
+	"flow": {
+		"flowId": "24",
+		"projectId": "1",
+		"startingNodeId": "1",
+		"nodeFunctions": [
+			{
+				"definitionSource": "action.example",
+				"databaseId": "1",
+				"runtimeFunctionId": "remote::apply",
+				"parameters": [
+					{
+						"databaseId": "100",
+						"runtimeParameterId": "handler",
+						"value": {
+							"subFlow": {
+								"signature": "(value: NUMBER): NUMBER",
+								"parameters": [
+									{
+										"identifier": "value",
+										"value": {
+											"literalValue": {
+												"value": {
+													"numberValue": { "integer": "7" }
+												}
+											}
+										}
+									}
+								],
+								"startingNodeId": "2"
+							}
+						}
+					},
+					{
+						"databaseId": "101",
+						"runtimeParameterId": "value",
+						"value": {
+							"literalValue": {
+								"value": {
+									"numberValue": { "integer": "99" }
+								}
+							}
+						}
+					}
+				]
+			},
+			{
+				"definitionSource": "action.example",
+				"databaseId": "2",
+				"runtimeFunctionId": "remote::identity",
+				"parameters": [
+					{
+						"databaseId": "200",
+						"runtimeParameterId": "value",
+						"value": {
+							"referenceValue": {
+								"inputType": {
+									"nodeId": "1",
+									"parameterIndex": "0",
+									"inputIndex": "0"
+								}
+							}
+						}
+					}
+				]
+			}
+		]
+	}
+}

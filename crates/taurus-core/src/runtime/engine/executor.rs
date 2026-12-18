@@ -903,7 +903,7 @@ impl<'a> EngineExecutor<'a> {
                 input_index: index as i64,
             };
             let value = self
-                .resolve_function_setting(function, setting, input_type, value_store)
+                .resolve_function_setting(function, setting, index, input_type, value_store)
                 .await?;
             self.trace_record_arg(
                 frame_id,
@@ -1149,11 +1149,19 @@ impl<'a> EngineExecutor<'a> {
             // function a remote runtime returned as a node result.
             Argument::Thunk(Thunk::Node {
                 node_id,
+                settings,
                 input_schema,
                 output_schema,
                 name,
                 description,
             }) => {
+                // Resolve overrides now, in the parent context (the standalone
+                // run's store has a null flow input). Empty for a plain consumer.
+                let settings = std::mem::take(settings);
+                let resolved_overrides = self
+                    .resolve_overrides(&settings, index as i64, value_store)
+                    .await
+                    .map_err(Signal::Failure)?;
                 // Not executed, so left exactly as `build_args` already
                 // recorded it: `eager: false, executed: false`.
                 match self.sub_flow_registry.mint(
@@ -1164,6 +1172,7 @@ impl<'a> EngineExecutor<'a> {
                     Arc::clone(activity),
                     value_store.get_current_node_id(),
                     index as i64,
+                    resolved_overrides,
                 ) {
                     Some(id) => {
                         minted_ids.push(id.clone());
@@ -1196,6 +1205,15 @@ impl<'a> EngineExecutor<'a> {
             // and `execute_function_standalone` -> `build_function_thunk_args`
             // resolves the declared `settings` from them (see `engine.rs`).
             Argument::Thunk(Thunk::Function(function)) => {
+                // Resolve overrides in this node's (parent) store; a returned
+                // function has no settings to resolve. See the node branch above.
+                if function.sub_flow_function.is_none() && function.resolved_overrides.is_empty() {
+                    let settings = function.settings.clone();
+                    function.resolved_overrides = self
+                        .resolve_overrides(&settings, function.parameter_index, value_store)
+                        .await
+                        .map_err(Signal::Failure)?;
+                }
                 let returned = function.sub_flow_function.clone();
                 let input_schema = function.input_schema.clone();
                 let output_schema = function.output_schema.clone();
@@ -1577,6 +1595,7 @@ impl<'a> EngineExecutor<'a> {
         &self,
         function: &FunctionThunk,
         setting: &SubFlowSetting,
+        index: usize,
         input_type: InputType,
         value_store: &mut ValueStore,
     ) -> Result<Value, RuntimeError> {
@@ -1585,8 +1604,26 @@ impl<'a> EngineExecutor<'a> {
             paths: Vec::new(),
         };
 
-        // Own the lookup result so the value_store borrow is released before we
-        // may re-borrow it to resolve the default.
+        // Minted/tool path: `resolved_overrides` holds overrides pre-resolved
+        // in the parent context. Rule: a present override wins over the caller
+        // value (even null); an absent one (`None`) lets the caller value stand
+        // -- there is no default to fall back on.
+        if !function.resolved_overrides.is_empty() {
+            if let Some(Some(value)) = function.resolved_overrides.get(index) {
+                return Ok(value.clone());
+            }
+            return match value_store.get(&reference) {
+                ValueStoreResult::Success(value) => Ok(value),
+                ValueStoreResult::Error(err) => Err(err),
+                ValueStoreResult::NotFound | ValueStoreResult::SubFlowFunction(_) => {
+                    Err(missing_setting_error(function, setting))
+                }
+            };
+        }
+
+        // Local consumer path (`for_each`/`map`/`filter`): `default` is a
+        // fallback, used only when the caller value is absent or null
+        // (code0-tech/taurus#346).
         match value_store.get(&reference) {
             ValueStoreResult::Success(value) => {
                 if is_null_value(&value) && setting.default.is_some() {
@@ -1597,8 +1634,6 @@ impl<'a> EngineExecutor<'a> {
                 }
             }
             ValueStoreResult::Error(err) => Err(err),
-            // Input slots only ever hold values, so a sub flow function can't
-            // be found here; treat it like a missing input.
             ValueStoreResult::NotFound | ValueStoreResult::SubFlowFunction(_) => {
                 self.resolve_setting_default(function, setting, value_store)
                     .await
@@ -1615,27 +1650,28 @@ impl<'a> EngineExecutor<'a> {
         value_store: &mut ValueStore,
     ) -> Result<Value, RuntimeError> {
         let Some(default) = setting.default.as_ref() else {
-            return Err(RuntimeError::new(
-                "T-CORE-000107",
-                "SubFlowSettingValueMissing",
-                format!(
-                    "Required sub_flow setting {} for function {} is missing",
-                    setting.identifier, function.identifier
-                ),
-            ));
+            return Err(missing_setting_error(function, setting));
         };
+        self.resolve_override(default, function.parameter_index, value_store)
+            .await
+    }
 
-        match self.compiled_arg_to_argument(
-            default,
-            function.parameter_index as usize,
-            value_store,
-        )? {
+    /// Resolves a compiled override value against the current store, like a
+    /// node parameter (literal/reference/template/nested sub-flow). Shared by
+    /// the function-default path and mint-time pre-resolution.
+    async fn resolve_override(
+        &self,
+        default: &CompiledArg,
+        parameter_index: i64,
+        value_store: &mut ValueStore,
+    ) -> Result<Value, RuntimeError> {
+        match self.compiled_arg_to_argument(default, parameter_index as usize, value_store)? {
             Argument::Eval(value) => Ok(value),
             Argument::Template(template) => {
                 self.resolve_template_value(&template, value_store, None).await
             }
             // A reference resolving to a sub flow function, or a nested sub
-            // flow default, runs to produce the default value.
+            // flow default, runs to produce the value.
             Argument::Thunk(thunk) => match self.execute_thunk(&thunk, value_store).await.signal {
                 Signal::Success(value) | Signal::Return(value) => Ok(value),
                 Signal::Failure(err) => Err(err),
@@ -1644,6 +1680,29 @@ impl<'a> EngineExecutor<'a> {
                 }),
             },
         }
+    }
+
+    /// Resolves a sub-flow's overrides in the parent context at mint time,
+    /// parallel to `settings`: `Some` for a configured value (even null), `None`
+    /// where there was none. `parameter_index` is the sub-flow's position among
+    /// the remote node's parameters.
+    async fn resolve_overrides(
+        &self,
+        settings: &[SubFlowSetting],
+        parameter_index: i64,
+        value_store: &mut ValueStore,
+    ) -> Result<Vec<Option<Value>>, RuntimeError> {
+        let mut resolved = Vec::with_capacity(settings.len());
+        for setting in settings {
+            let value = match setting.default.as_ref() {
+                Some(default) => {
+                    Some(self.resolve_override(default, parameter_index, value_store).await?)
+                }
+                None => None,
+            };
+            resolved.push(value);
+        }
+        Ok(resolved)
     }
 }
 
@@ -1743,6 +1802,7 @@ fn returned_function_thunk(
         name: Some(function.name.clone()),
         description: Some(function.description.clone()),
         sub_flow_function: Some(function),
+        resolved_overrides: Vec::new(),
     }))
 }
 
@@ -1839,12 +1899,14 @@ fn compiled_thunk_to_argument(thunk: &CompiledThunk) -> Thunk {
     match thunk {
         CompiledThunk::Node {
             node_id,
+            settings,
             input_schema,
             output_schema,
             name,
             description,
         } => Thunk::Node {
             node_id: *node_id,
+            settings: settings.clone(),
             input_schema: input_schema.clone(),
             output_schema: output_schema.clone(),
             name: name.clone(),
@@ -1869,6 +1931,10 @@ fn compiled_thunk_to_argument(thunk: &CompiledThunk) -> Thunk {
             name: name.clone(),
             description: description.clone(),
             sub_flow_function: None,
+            // Resolved later, at mint time, if this function is handed to a
+            // remote action as a tool (see `resolve_remote_argument`); on the
+            // local path the settings' own defaults are resolved at invoke.
+            resolved_overrides: Vec::new(),
         }),
     }
 }
@@ -1892,6 +1958,19 @@ fn remote_result_to_signal(result: TucanaNodeExecutionResult) -> Signal {
 
 fn is_null_value(value: &Value) -> bool {
     matches!(value.kind.as_ref(), None | Some(Kind::NullValue(_)))
+}
+
+/// The error for a required sub-flow setting that had neither a configured
+/// value/override nor a caller-supplied input.
+fn missing_setting_error(function: &FunctionThunk, setting: &SubFlowSetting) -> RuntimeError {
+    RuntimeError::new(
+        "T-CORE-000107",
+        "SubFlowSettingValueMissing",
+        format!(
+            "Required sub_flow setting {} for function {} is missing",
+            setting.identifier, function.identifier
+        ),
+    )
 }
 
 fn null_value() -> Value {

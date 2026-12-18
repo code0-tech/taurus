@@ -1,0 +1,64 @@
+{
+	"name": "0020_subflow_literal_override",
+	"description": "A configured literal override on a function sub-flow tool's parameter wins over the value the action supplies: the override (7) replaces the action's 99.",
+	"inputs": [
+		{
+			"input": null,
+			"expected_result": 7
+		}
+	],
+	"flow": {
+		"flowId": "20",
+		"projectId": "1",
+		"startingNodeId": "1",
+		"nodeFunctions": [
+			{
+				"definitionSource": "action.example",
+				"databaseId": "1",
+				"runtimeFunctionId": "remote::apply",
+				"parameters": [
+					{
+						"databaseId": "100",
+						"runtimeParameterId": "handler",
+						"value": {
+							"subFlow": {
+								"signature": "(value: NUMBER): NUMBER",
+								"parameters": [
+									{
+										"identifier": "value",
+										"value": {
+											"literalValue": {
+												"value": {
+													"numberValue": {
+														"integer": "7"
+													}
+												}
+											}
+										}
+									}
+								],
+								"function": {
+									"functionIdentifier": "remote::identity",
+									"definitionSource": "action.example"
+								}
+							}
+						}
+					},
+					{
+						"databaseId": "101",
+						"runtimeParameterId": "value",
+						"value": {
+							"literalValue": {
+								"value": {
+									"numberValue": {
+										"integer": "99"
+									}
+								}
+							}
+						}
+					}
+				]
+			}
+		]
+	}
+}

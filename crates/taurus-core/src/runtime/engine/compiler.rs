@@ -235,6 +235,13 @@ fn compile_node_value(
             Some(sub_flow::ExecutionReference::StartingNodeId(referenced_node_id)) => {
                 Ok(CompiledArg::Deferred(CompiledThunk::Node {
                     node_id: *referenced_node_id,
+                    // Capture overrides like the function variant below, so a
+                    // node-range tool keeps them instead of dropping them.
+                    settings: sub_flow
+                        .parameters
+                        .iter()
+                        .map(|parameter| compile_sub_flow_setting(node_id, parameter_index, parameter))
+                        .collect::<Result<Vec<_>, _>>()?,
                     input_schema: sub_flow.input_schema.clone(),
                     output_schema: sub_flow.output_schema.clone(),
                     name: sub_flow.name.clone(),

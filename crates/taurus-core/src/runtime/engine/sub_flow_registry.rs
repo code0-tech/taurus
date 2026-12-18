@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
-use tucana::shared::NodeExecutionResult;
+use tucana::shared::{NodeExecutionResult, Value};
 
 use crate::handler::argument::FunctionThunk;
 use crate::runtime::engine::model::CompiledFlow;
@@ -69,6 +69,11 @@ pub struct PendingSubFlow {
     /// node range standalone.
     pub caller_node_id: i64,
     pub caller_parameter_index: i64,
+    /// Overrides resolved in the parent context at mint time: `Some` wins over
+    /// the caller's value per slot, `None` keeps it. Populated for a `NodeRange`
+    /// target (applied by seeding input slots in `execute_sub_flow`); empty for
+    /// a function target, which carries its own on the `FunctionThunk`.
+    pub resolved_overrides: Vec<Option<Value>>,
     /// The flow execution's shared idle-timeout activity (see
     /// `SubFlowRegistry::activity_for`) -- the same `Notify` every remote call
     /// of this `flow_execution_id` waits on, not just the one that minted this
@@ -126,6 +131,7 @@ impl SubFlowRegistry {
         activity: Arc<Notify>,
         caller_node_id: i64,
         caller_parameter_index: i64,
+        resolved_overrides: Vec<Option<Value>>,
     ) -> Option<String> {
         let start_idx = *flow.node_idx_by_id.get(&node_id)?;
         Some(self.insert(PendingSubFlow {
@@ -136,6 +142,7 @@ impl SubFlowRegistry {
             activity,
             caller_node_id,
             caller_parameter_index,
+            resolved_overrides,
         }))
     }
 
@@ -160,6 +167,8 @@ impl SubFlowRegistry {
             activity,
             caller_node_id,
             caller_parameter_index,
+            // Function targets apply overrides from the `FunctionThunk` itself.
+            resolved_overrides: Vec::new(),
         })
     }
 
@@ -303,7 +312,7 @@ mod tests {
         // (3, 5) so a field mix-up in `mint`/`PendingSubFlow` would be
         // caught by the assertions below instead of accidentally matching.
         let id = registry
-            .mint(&flow, 7, "parent-1", "flow-1", activity, 3, 5)
+            .mint(&flow, 7, "parent-1", "flow-1", activity, 3, 5, Vec::new())
             .expect("node 7 exists in flow");
 
         let pending = registry.get(&id).expect("entry should exist after mint");
@@ -331,7 +340,7 @@ mod tests {
 
         assert!(
             registry
-                .mint(&flow, 999, "parent-1", "flow-1", activity, 1, 1)
+                .mint(&flow, 999, "parent-1", "flow-1", activity, 1, 1, Vec::new())
                 .is_none()
         );
         assert_eq!(registry.len(), 0);
@@ -349,7 +358,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let activity = Arc::new(Notify::new());
                     registry
-                        .mint(&flow, 7, &format!("parent-{i}"), "flow-1", activity, 1, 1)
+                        .mint(&flow, 7, &format!("parent-{i}"), "flow-1", activity, 1, 1, Vec::new())
                         .expect("node 7 exists in flow")
                 })
             })
@@ -414,6 +423,7 @@ mod tests {
             name: None,
             description: None,
             sub_flow_function: None,
+            resolved_overrides: Vec::new(),
         };
 
         let id = registry.mint_function(&flow, function, "parent-1", "flow-1", activity, 3, 5);
@@ -439,7 +449,7 @@ mod tests {
 
         // Two entries under flow A (the one we sweep) and one under flow B.
         let a1 = registry
-            .mint(&flow, 7, "parent-a", "flow-a", Arc::new(Notify::new()), 1, 1)
+            .mint(&flow, 7, "parent-a", "flow-a", Arc::new(Notify::new()), 1, 1, Vec::new())
             .expect("node 7 exists in flow");
         let a2 = registry.mint_function(
             &flow,
@@ -456,6 +466,7 @@ mod tests {
                 name: None,
                 description: None,
                 sub_flow_function: None,
+                resolved_overrides: Vec::new(),
             },
             "parent-a",
             "flow-a",
@@ -464,7 +475,7 @@ mod tests {
             1,
         );
         let b1 = registry
-            .mint(&flow, 7, "parent-b", "flow-b", Arc::new(Notify::new()), 1, 1)
+            .mint(&flow, 7, "parent-b", "flow-b", Arc::new(Notify::new()), 1, 1, Vec::new())
             .expect("node 7 exists in flow");
 
         registry.remove_for_execution("flow-a");

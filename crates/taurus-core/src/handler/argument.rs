@@ -37,6 +37,11 @@ pub struct FunctionThunk {
     /// caller seeds; and it is handed on to remote nodes as a callable sub
     /// flow (and reported) as-is instead of being run eagerly.
     pub sub_flow_function: Option<Arc<SubFlowFunctionResult>>,
+    /// Overrides resolved in the parent context at mint time (parallel to
+    /// `settings`): `Some` wins over the caller's value for that slot (even
+    /// `Some(null)`), `None` keeps it. Empty on the local path and for
+    /// returned functions. See `resolve_function_setting`.
+    pub resolved_overrides: Vec<Option<Value>>,
 }
 
 impl fmt::Debug for FunctionThunk {
@@ -55,6 +60,9 @@ impl fmt::Debug for FunctionThunk {
 pub enum Thunk {
     Node {
         node_id: i64,
+        /// Node-range overrides (from `CompiledThunk::Node::settings`); empty
+        /// for a local consumer. Resolved and applied at mint time.
+        settings: Vec<SubFlowSetting>,
         input_schema: Option<Struct>,
         output_schema: Option<Struct>,
         name: Option<String>,

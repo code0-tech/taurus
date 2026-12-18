@@ -14,6 +14,8 @@
 //! | `example` | `remote::fail()` | Always fails -- proves a function is never run. |
 //! | `example` | `remote::sub_flow_function(function_identifier, definition_source)` | Returns a sub flow function (`SubFlowFunctionResult`) instead of a value. |
 //! | `example` | `remote::apply(handler, value)` | Invokes the `handler` sub flow once with `value` and returns its result. |
+//! | `example` | `remote::invoke_empty(handler)` | Invokes the `handler` sub flow with no caller inputs (every param comes from overrides). |
+//! | `example` | `remote::echo(..)` | Returns all its parameters as a list, to inspect resolved sub-flow settings. |
 //! | `example` | `remote::keep(handler)` | Receives a `handler` sub flow but never invokes it; returns `"kept"`. |
 //! | `example` | `remote::compare(a, b)` | Returns `a - b` as a number -- a comparator run on an action (used by sort fixtures). |
 //! | `example` | `remote::stash(handler)` | Stores the `handler` sub flow's id for a later call (does not invoke it); returns `"stashed"`. |
@@ -83,6 +85,14 @@ impl RemoteRuntime for SimulatedActions<'_> {
                 let value = literal(parameters, 1)?;
                 raw(self.invoke(&handler, value).await?)
             }
+            // Invokes a sub flow with no caller inputs (every param comes from
+            // overrides) -- like an action exposing no tool params to its caller.
+            ("example", "remote::invoke_empty") => {
+                let handler = sub_flow(parameters, 0)?;
+                raw(self.invoke_with(&handler, vec![]).await?)
+            }
+            // Echoes all parameters as a list, to inspect resolved settings.
+            ("example", "remote::echo") => raw(echo_all(parameters)),
             ("example", "remote::keep") => {
                 sub_flow(parameters, 0)?;
                 raw(string("kept"))
@@ -153,9 +163,18 @@ impl SimulatedActions<'_> {
         execution_identifier: &str,
         input: Value,
     ) -> Result<Value, RuntimeError> {
+        self.invoke_with(execution_identifier, vec![input]).await
+    }
+
+    /// `invoke` with an arbitrary number of positional inputs (including none).
+    async fn invoke_with(
+        &self,
+        execution_identifier: &str,
+        inputs: Vec<Value>,
+    ) -> Result<Value, RuntimeError> {
         let report = self
             .engine
-            .execute_sub_flow(execution_identifier, vec![input], Some(self), false)
+            .execute_sub_flow(execution_identifier, inputs, Some(self), false)
             .await
             .ok_or_else(|| {
                 RuntimeError::new(
@@ -214,6 +233,16 @@ fn sub_flow_function(
 
 fn raw(value: Value) -> NodeValueExecutionResult {
     raw_value_result(value)
+}
+
+/// Returns every parameter received, in order, as a list.
+fn echo_all(parameters: &[ActionNodeValue]) -> Value {
+    let values = (0..parameters.len())
+        .map(|index| literal(parameters, index).unwrap_or_else(|_| null()))
+        .collect();
+    Value {
+        kind: Some(Kind::ListValue(tucana::shared::ListValue { values })),
+    }
 }
 
 fn literal(parameters: &[ActionNodeValue], index: usize) -> Result<Value, RuntimeError> {

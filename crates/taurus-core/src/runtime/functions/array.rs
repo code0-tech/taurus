@@ -1557,6 +1557,7 @@ mod tests {
     fn a_thunk(id: i64) -> Argument {
         Argument::Thunk(crate::handler::argument::Thunk::Node {
             node_id: id,
+            settings: Vec::new(),
             input_schema: None,
             output_schema: None,
             name: None,

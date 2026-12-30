@@ -4,11 +4,7 @@ use crate::handler::{argument::Argument, registry::ThunkRunner};
 use crate::runtime::execution::value_store::ValueStore;
 use crate::runtime::files::{Conflict, FileOperation as Op};
 use crate::types::{errors::runtime_error::RuntimeError, signal::Signal};
-use tucana::shared::{
-    helper::value::{from_json_value, to_json_value},
-    number_value,
-    value::Kind,
-};
+use tucana::shared::{helper::value::from_json_value, number_value, value::Kind};
 
 type InputResult<T> = Result<T, &'static str>;
 
@@ -97,12 +93,11 @@ impl Inputs<'_> {
         }
     }
 
-    fn json(&self) -> InputResult<String> {
-        match self.0.first() {
-            Some(Argument::Eval(value)) if matches!(value.kind, Some(Kind::StructValue(_))) => {
-                Ok(to_json_value(value.clone()).to_string())
-            }
-            _ => Err("A JSON object is required."),
+    fn content_type(&self, path: &str) -> InputResult<String> {
+        match self.optional_text(2)? {
+            Some(mime) if !mime.is_empty() => Ok(mime),
+            _ if path.to_ascii_lowercase().ends_with(".json") => Ok("application/json".into()),
+            _ => Ok("text/plain; charset=utf-8".into()),
         }
     }
 }
@@ -136,13 +131,13 @@ async fn execute(
 }
 
 #[taurus_macros::runtime_function(
-    identifier = "std::file::create_text",
+    identifier = "std::file::create",
     module = "taurus-file",
     signature = "(content: TEXT, path: TEXT, content_type?: TEXT, on_conflict?: TEXT): FILE<TEXT>",
-    name(en_US = "Create text file"),
+    name(en_US = "Create file"),
     description(en_US = "Write UTF-8 text to a project path. Existing names receive a numeric suffix by default."),
-    display_message(en_US = "Create text file ${path}"),
-    alias(en_US = "create;text;file;storage;std"),
+    display_message(en_US = "Create file ${path}"),
+    alias(en_US = "create;write;save;text;json;file;storage;std"),
     display_icon = "tabler:file-plus",
     throws_error,
     linked_data_type_identifiers = ["TEXT","FILE"],
@@ -161,7 +156,9 @@ async fn execute(
     runtime_name = "content_type",
     optional,
     name(en_US = "Content type"),
-    description(en_US = "MIME type, defaulting to text/plain with UTF-8 encoding.")
+    description(
+        en_US = "Override the default MIME type. Paths ending in .json (case-insensitive) use application/json. Other paths use text/plain; charset=utf-8."
+    )
 )]
 #[parameter(
     runtime_name = "on_conflict",
@@ -171,66 +168,19 @@ async fn execute(
         en_US = "Choose rename to keep both, replace to remove the previous file, or fail to stop."
     )
 )]
-async fn file_create_text(
+async fn file_create(
     args: &[Argument],
     ctx: &mut ValueStore,
     _run: &mut ThunkRunner<'_>,
 ) -> Signal {
     execute(args, ctx, |a| {
+        let body = a.text(0)?;
+        let path = a.path(1)?;
         Ok(Op::Write {
-            body: a.text(0)?,
-            path: a.path(1)?,
-            content_type: a
-                .optional_text(2)?
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "text/plain; charset=utf-8".into()),
+            body,
+            content_type: a.content_type(&path)?,
+            path,
             conflict: a.conflict(3, Conflict::Rename)?,
-        })
-    })
-    .await
-}
-
-#[taurus_macros::runtime_function(
-    identifier = "std::file::create_json",
-    module = "taurus-file",
-    signature = "(value: OBJECT<{}>, path: TEXT, on_conflict?: TEXT): FILE<TEXT>",
-    name(en_US = "Create JSON file"),
-    description(en_US = "Serialize a JSON object and save it under a project path. Missing folders are created."),
-    display_message(en_US = "Create JSON file ${path}"),
-    alias(en_US = "create;json;file;storage;std"),
-    display_icon = "tabler:file-code",
-    throws_error,
-    linked_data_type_identifiers = ["OBJECT","TEXT","FILE"],
-)]
-#[parameter(
-    runtime_name = "value",
-    name(en_US = "Value"),
-    description(en_US = "The JSON object to serialize.")
-)]
-#[parameter(
-    runtime_name = "path",
-    name(en_US = "Path"),
-    description(en_US = "Absolute project path, for example /Exports.")
-)]
-#[parameter(
-    runtime_name = "on_conflict",
-    optional,
-    name(en_US = "On conflict"),
-    description(
-        en_US = "Choose rename to keep both, replace to remove the previous file, or fail to stop."
-    )
-)]
-async fn file_create_json(
-    args: &[Argument],
-    ctx: &mut ValueStore,
-    _run: &mut ThunkRunner<'_>,
-) -> Signal {
-    execute(args, ctx, |a| {
-        Ok(Op::Write {
-            body: a.json()?,
-            path: a.path(1)?,
-            content_type: "application/json".into(),
-            conflict: a.conflict(2, Conflict::Rename)?,
         })
     })
     .await
@@ -274,13 +224,13 @@ async fn file_fetch_url(
 }
 
 #[taurus_macros::runtime_function(
-    identifier = "std::file::read_text",
+    identifier = "std::file::read",
     module = "taurus-file",
     signature = "(file: FILE<TEXT>): TEXT",
-    name(en_US = "Read text file"),
+    name(en_US = "Read file"),
     description(en_US = "Read up to 1 MiB of UTF-8 text from a stored file."),
-    display_message(en_US = "Read text file ${file}"),
-    alias(en_US = "read;text;file;storage;std"),
+    display_message(en_US = "Read file ${file}"),
+    alias(en_US = "read;content;text;json;file;storage;std"),
     display_icon = "tabler:file-text",
     throws_error,
     linked_data_type_identifiers = ["FILE","TEXT"],
@@ -290,37 +240,8 @@ async fn file_fetch_url(
     name(en_US = "File"),
     description(en_US = "A stored file in the current project.")
 )]
-async fn file_read_text(
-    args: &[Argument],
-    ctx: &mut ValueStore,
-    _run: &mut ThunkRunner<'_>,
-) -> Signal {
-    execute(args, ctx, |a| Ok(Op::ReadText(a.id()?))).await
-}
-
-#[taurus_macros::runtime_function(
-    identifier = "std::file::read_json",
-    module = "taurus-file",
-    signature = "(file: FILE<TEXT>): OBJECT<{}>",
-    name(en_US = "Read JSON file"),
-    description(en_US = "Read a UTF-8 JSON object from a project file of at most 1 MiB."),
-    display_message(en_US = "Read JSON file ${file}"),
-    alias(en_US = "read;json;file;storage;std"),
-    display_icon = "tabler:file-code",
-    throws_error,
-    linked_data_type_identifiers = ["FILE","TEXT","OBJECT"],
-)]
-#[parameter(
-    runtime_name = "file",
-    name(en_US = "File"),
-    description(en_US = "A stored file in the current project.")
-)]
-async fn file_read_json(
-    args: &[Argument],
-    ctx: &mut ValueStore,
-    _run: &mut ThunkRunner<'_>,
-) -> Signal {
-    execute(args, ctx, |a| Ok(Op::ReadJson(a.id()?))).await
+async fn file_read(args: &[Argument], ctx: &mut ValueStore, _run: &mut ThunkRunner<'_>) -> Signal {
+    execute(args, ctx, |a| Ok(Op::Read(a.id()?))).await
 }
 
 #[taurus_macros::runtime_function(

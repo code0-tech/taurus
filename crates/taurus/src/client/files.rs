@@ -259,8 +259,7 @@ impl Session<'_> {
                     .await
             }
             Op::Fetch { url, name } => self.fetch(url, name).await,
-            Op::ReadText(id) => self.read(id, false).await,
-            Op::ReadJson(id) => self.read(id, true).await,
+            Op::Read(id) => self.read(id).await,
             Op::ByPath(path) => Ok(match self.lookup(Target::Path(path)).await? {
                 Some(Entry::File(file)) => reference(file),
                 _ => Json::Null,

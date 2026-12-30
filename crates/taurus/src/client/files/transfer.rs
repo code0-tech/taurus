@@ -135,8 +135,8 @@ impl Session<'_> {
             .into_reference(upload.id)
     }
 
-    pub(super) async fn read(&self, id: i64, json: bool) -> Result<Json> {
-        const LIMIT: &str = "Text and JSON files may contain at most 1 MiB.";
+    pub(super) async fn read(&self, id: i64) -> Result<Json> {
+        const LIMIT: &str = "File reads are limited to 1 MiB.";
         let download = self.download_url(id).await?;
         let file = download
             .file
@@ -146,16 +146,9 @@ impl Session<'_> {
         }
         let response = checked(self.service.http.get(download.url).send().await)?;
         let bytes = bounded(response, MAX_INLINE, LIMIT).await?;
-        if json {
-            serde_json::from_slice::<Json>(&bytes)
-                .ok()
-                .filter(Json::is_object)
-                .ok_or_else(|| error("The selected file must contain a valid JSON object."))
-        } else {
-            String::from_utf8(bytes)
-                .map(Json::String)
-                .map_err(|_| error("The file is not valid UTF-8."))
-        }
+        String::from_utf8(bytes)
+            .map(Json::String)
+            .map_err(|_| error("The file is not valid UTF-8."))
     }
 
     pub(super) async fn copy(

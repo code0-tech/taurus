@@ -11,7 +11,7 @@ workflow credential is required.
 
 ## Try it
 
-1. Choose **Create text file**. Enter `Ready for review` and the path `/Drafts/brief.txt`.
+1. Choose **Create file**. Enter `Ready for review` and the path `/Drafts/brief.txt`.
 2. Connect its output to **Copy file**. Use `/Exports/brief.txt` as the destination and `rename`
    for conflicts. Missing parent folders are created automatically.
 3. Connect the copy to **Get file path**. Run the workflow, open the execution and inspect the
@@ -25,10 +25,9 @@ The returned reference can be passed directly to Slack or included in an SMTP at
 | Function | Behavior |
 | --- | --- |
 | `std::file::name`, `std::file::size`, `std::file::content_type` | Read the name, byte count or MIME type saved in a file reference. These work offline. |
-| `std::file::create_text` | Save UTF-8 text at a project path. Optionally supply a content type and conflict strategy. |
-| `std::file::create_json` | Serialize a JSON object and save it as `application/json`. |
+| `std::file::create` | Save UTF-8 text at a project path. The default content type is `application/json` for paths ending in `.json` (case-insensitive) and `text/plain; charset=utf-8` otherwise. You can override the content type and conflict strategy. |
 | `std::file::fetch_url` | Stream a public HTTP(S) resource to a project path. Omit the destination to infer the filename. Use a direct URL without embedded credentials. Private addresses and redirects are rejected. |
-| `std::file::read_text`, `std::file::read_json` | Read UTF-8 text or a JSON object. The limit is 1 MiB per file, checked against metadata and bytes received. |
+| `std::file::read` | Return UTF-8 text, including for JSON files. The limit is 1 MiB per file, checked against metadata and bytes received. |
 | `std::file::by_path` | Look up a project file by path. Missing paths and folders return null. |
 | `std::file::path` | Retrieve the current absolute path using the file ID. |
 | `std::file::exists` | Check a file or folder path. The root exists even when empty. |
@@ -77,6 +76,6 @@ cargo build --bin taurus --locked --config "patch.crates-io.tucana.path='$protoc
 Run the ignored provider tests against a dedicated NATS server with `NATS_URL` and
 `-- --include-ignored`. Once the protocol is published, regenerate the registry lockfiles and
 remove the development patch. Deploy Sagittarius and the gateway, then Aquila, then Taurus.
-Confirm all 21 definitions are present before migrating prototype flows. If upgrading a preview,
+Confirm all 19 definitions are present before migrating prototype flows. If upgrading a preview,
 rebind each old node and parameter to the Taurus definitions, validate, and run a copy before
 retiring the old service. The Centaurus migration guide lists the identifier mappings.

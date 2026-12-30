@@ -53,6 +53,29 @@ fn omitted_settings_have_safe_defaults_and_invalid_modes_fail() {
 }
 
 #[test]
+fn content_type_is_inferred_from_the_path_unless_overridden() {
+    let empty = Inputs(&[]);
+    for path in ["/data.json", "/data.JsOn"] {
+        assert_eq!(empty.content_type(path).unwrap(), "application/json");
+    }
+    for path in ["/note", "/data.json.txt"] {
+        assert_eq!(
+            empty.content_type(path).unwrap(),
+            "text/plain; charset=utf-8"
+        );
+    }
+    let args = [
+        input(json!("{}")),
+        input(json!("/data.json")),
+        input(json!("text/custom")),
+    ];
+    assert_eq!(
+        Inputs(&args).content_type("/data.json").unwrap(),
+        "text/custom"
+    );
+}
+
+#[test]
 fn renames_cannot_move_a_file_into_another_directory() {
     for name in ["", " ", ".", "..", "a/b", "a\\b"] {
         assert!(Inputs(&[input(json!(name))]).name(0).is_err());
@@ -69,7 +92,7 @@ fn editor_and_runtime_expose_the_same_optional_settings() {
         .into_iter()
         .find(|m| m.identifier == "taurus-file")
         .unwrap();
-    assert_eq!(module.function_definitions.len(), 21);
+    assert_eq!(module.function_definitions.len(), 19);
     let mut optionals = 0;
     for def in &module.function_definitions {
         let runtime = module
@@ -100,5 +123,5 @@ fn editor_and_runtime_expose_the_same_optional_settings() {
             optionals += usize::from(optional);
         }
     }
-    assert_eq!(optionals, 11);
+    assert_eq!(optionals, 10);
 }

@@ -63,19 +63,15 @@ Storage operations in such engines return `T-STD-00004`.
 
 ## Build and verification
 
-Use the same file-enabled Tucana package as Aquila. Until that package is published, supply a
-Cargo patch pointing at the generated Rust crate. From the Taurus checkout with the local branch
-layout, run the following commands.
+Tucana 1.1.1 contains the file protocol. It is published, so no local patch is needed.
 
 ```sh
-protocol="$(cd ../.local/tucana-1.2.0/build/rust && pwd)"
-cargo test --workspace --locked --config "patch.crates-io.tucana.path='$protocol'"
-cargo build --bin taurus --locked --config "patch.crates-io.tucana.path='$protocol'"
+cargo test --workspace --locked
+cargo build --bin taurus --locked
 ```
 
 Run the ignored provider tests against a dedicated NATS server with `NATS_URL` and
-`-- --include-ignored`. Once the protocol is published, regenerate the registry lockfiles and
-remove the development patch. Deploy Sagittarius and the gateway, then Aquila, then Taurus.
+`-- --include-ignored`. Deploy Sagittarius and the gateway, then Aquila, then Taurus.
 Confirm all 19 definitions are present before migrating prototype flows. If upgrading a preview,
 rebind each old node and parameter to the Taurus definitions, validate, and run a copy before
 retiring the old service. The Centaurus migration guide lists the identifier mappings.

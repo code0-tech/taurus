@@ -1,0 +1,62 @@
+{
+	"name": "0021_subflow_null_override",
+	"description": "A configured override that is explicitly null still wins over the action-supplied value: an override's presence decides, not its content, so null replaces the action's 99.",
+	"inputs": [
+		{
+			"input": null,
+			"expected_result": null
+		}
+	],
+	"flow": {
+		"flowId": "21",
+		"projectId": "1",
+		"startingNodeId": "1",
+		"nodeFunctions": [
+			{
+				"definitionSource": "action.example",
+				"databaseId": "1",
+				"runtimeFunctionId": "remote::apply",
+				"parameters": [
+					{
+						"databaseId": "100",
+						"runtimeParameterId": "handler",
+						"value": {
+							"subFlow": {
+								"signature": "(value: NUMBER): NUMBER",
+								"parameters": [
+									{
+										"identifier": "value",
+										"value": {
+											"literalValue": {
+												"value": {
+													"nullValue": "NULL_VALUE"
+												}
+											}
+										}
+									}
+								],
+								"function": {
+									"functionIdentifier": "remote::identity",
+									"definitionSource": "action.example"
+								}
+							}
+						}
+					},
+					{
+						"databaseId": "101",
+						"runtimeParameterId": "value",
+						"value": {
+							"literalValue": {
+								"value": {
+									"numberValue": {
+										"integer": "99"
+									}
+								}
+							}
+						}
+					}
+				]
+			}
+		]
+	}
+}

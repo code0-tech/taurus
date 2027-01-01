@@ -1,0 +1,65 @@
+{
+	"name": "0025_flow3_replica_literal_and_reference_overrides",
+	"description": "A function sub-flow tool with a literal override (botToken) and two reference overrides (channelId, messageId pointing into the parent flow input), invoked by an action that supplies no inputs. All three overrides resolve in the parent context at mint time -> ['BOT_TOKEN','C123','M456'].",
+	"inputs": [
+		{
+			"input": { "channelId": "C123", "id": "M456" },
+			"expected_result": [ "BOT_TOKEN", "C123", "M456" ]
+		}
+	],
+	"flow": {
+		"flowId": "25",
+		"projectId": "1",
+		"startingNodeId": "1",
+		"nodeFunctions": [
+			{
+				"definitionSource": "action.example",
+				"databaseId": "1",
+				"runtimeFunctionId": "remote::invoke_empty",
+				"parameters": [
+					{
+						"databaseId": "100",
+						"runtimeParameterId": "handler",
+						"value": {
+							"subFlow": {
+								"signature": "(botToken: string, channelId: string, messageId: string): ARRAY",
+								"parameters": [
+									{
+										"identifier": "botToken",
+										"value": {
+											"literalValue": {
+												"value": { "stringValue": "BOT_TOKEN" }
+											}
+										}
+									},
+									{
+										"identifier": "channelId",
+										"value": {
+											"referenceValue": {
+												"paths": [ { "path": "channelId" } ],
+												"flowInput": {}
+											}
+										}
+									},
+									{
+										"identifier": "messageId",
+										"value": {
+											"referenceValue": {
+												"paths": [ { "path": "id" } ],
+												"flowInput": {}
+											}
+										}
+									}
+								],
+								"function": {
+									"functionIdentifier": "remote::echo",
+									"definitionSource": "action.example"
+								}
+							}
+						}
+					}
+				]
+			}
+		]
+	}
+}
